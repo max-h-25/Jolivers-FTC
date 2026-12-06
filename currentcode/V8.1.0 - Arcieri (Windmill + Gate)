@@ -10,6 +10,8 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
+import com.qualcomm.robotcore.hardware.PwmControl;
+import com.qualcomm.robotcore.hardware.ServoImplEx;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
@@ -33,8 +35,13 @@ public class biobuzzprogram extends OpMode {
     public static final double NOMINAL_VOLTAGE = 12.0;
     public static final double VOLTAGE_READ_SECONDS = 0.5;
 
+    public static final double SERVO_RANGE_DEGREES = 270;
+    public static final double GATE_SWING_DEGREES = 90;
+    public static final double GATE_DOWN = 0.5 - GATE_SWING_DEGREES / 2 / SERVO_RANGE_DEGREES;
+    public static final double GATE_UP = GATE_DOWN + GATE_SWING_DEGREES / SERVO_RANGE_DEGREES;
+
     public static final double WINDMILL_SPEED = 1.0;
-    public static final DcMotorSimple.Direction WINDMILL_DIRECTION = DcMotorSimple.Direction.FORWARD;
+    public static final DcMotorSimple.Direction WINDMILL_DIRECTION = DcMotorSimple.Direction.REVERSE;
 
     public static final double SLOW_DRIVE_SCALE = 0.4;
     public static final double STICK_DEADZONE = 0.05;
@@ -55,6 +62,7 @@ public class biobuzzprogram extends OpMode {
     private CRServo leftIntakeServo;
     private CRServo rightIntakeServo;
     private CRServo windmill;
+    private ServoImplEx gate;
     private VoltageSensor battery;
 
     private final ElapsedTime voltageTimer = new ElapsedTime();
@@ -71,7 +79,8 @@ public class biobuzzprogram extends OpMode {
     private boolean shooterOn = false;
     private boolean launcherReady = false;
     private boolean slowDrive = false;
-    private boolean windmillOn = false;
+    private boolean gateUp = false;
+    private boolean gateWritten = false;
 
     private boolean prevDpadUp;
     private boolean prevDpadDown;
@@ -81,7 +90,6 @@ public class biobuzzprogram extends OpMode {
     private boolean prevA;
     private boolean prevX;
     private boolean prevRightBumper;
-    private boolean prevLeftBumper;
 
     @Override
     public void init() {
@@ -98,6 +106,7 @@ public class biobuzzprogram extends OpMode {
         intake = hardwareMap.get(DcMotor.class, "intake");
         launcher = hardwareMap.get(DcMotorEx.class, "launcher");
         windmill = hardwareMap.get(CRServo.class, "windmillServo");
+        gate = hardwareMap.get(ServoImplEx.class, "gate");
         leftIntakeServo = hardwareMap.get(CRServo.class, "left_intake_servo");
         rightIntakeServo = hardwareMap.get(CRServo.class, "right_intake_servo");
         battery = hardwareMap.voltageSensor.iterator().next();
@@ -107,12 +116,16 @@ public class biobuzzprogram extends OpMode {
         windmill.setDirection(WINDMILL_DIRECTION);
         windmill.setPower(0);
 
+        gate.setPwmRange(new PwmControl.PwmRange(500, 2500));
+        setGate(false);
+
         launcher.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         applyLauncherTuning();
 
         telemetry.addData("Status", "Initialized");
         telemetry.addLine("RT = intake in   LT = intake out");
-        telemetry.addLine("LB = windmill on / off   hold B = windmill reverse");
+        telemetry.addLine("LB = gate down (feed)   B = gate up (block)");
+        telemetry.addLine("Windmill spins with the intake triggers");
         telemetry.addLine("RB = shooter on / off");
         telemetry.addLine("Dpad down / left / up / right = CLOSE / MID / FAR / MAX");
         telemetry.addLine("Y / A = raise / lower current shot speed");
@@ -149,6 +162,7 @@ public class biobuzzprogram extends OpMode {
         telemetry.addData("Shot", "%s  (%.0f ticks/s)", PRESET_NAMES[presetIndex], target);
         telemetry.addData("Shooter", launcherStatus());
         telemetry.addData("Launcher speed", "%.0f / %.0f", launcherVelocity, shooterOn ? target : 0);
+        telemetry.addData("Gate", gateUp ? "UP (feeding)" : "DOWN (blocking)");
         telemetry.addData("Windmill", windmillStatus());
         telemetry.addData("Intake power", "%.2f", intakePower);
         telemetry.addData("Slow drive", slowDrive ? "ON" : "OFF");
@@ -178,7 +192,6 @@ public class biobuzzprogram extends OpMode {
         boolean a = gamepad1.a;
         boolean x = gamepad1.x;
         boolean rightBumper = gamepad1.right_bumper;
-        boolean leftBumper = gamepad1.left_bumper;
 
         if (down && !prevDpadDown) selectPreset(0);
         if (left && !prevDpadLeft) selectPreset(1);
@@ -187,11 +200,16 @@ public class biobuzzprogram extends OpMode {
         if (y && !prevY) trimPreset(TRIM_STEP);
         if (a && !prevA) trimPreset(-TRIM_STEP);
         if (x && !prevX) slowDrive = !slowDrive;
-        if (leftBumper && !prevLeftBumper) windmillOn = !windmillOn;
 
         if (rightBumper && !prevRightBumper) {
             shooterOn = !shooterOn;
             if (shooterOn) applyLauncherTuning();
+        }
+
+        if (gamepad1.left_bumper) {
+            setGate(true);
+        } else if (gamepad1.b) {
+            setGate(false);
         }
 
         prevDpadUp = up;
@@ -202,18 +220,17 @@ public class biobuzzprogram extends OpMode {
         prevA = a;
         prevX = x;
         prevRightBumper = rightBumper;
-        prevLeftBumper = leftBumper;
+    }
+
+    private void setGate(boolean raise) {
+        if (gateWritten && raise == gateUp) return;
+        gate.setPosition(raise ? GATE_UP : GATE_DOWN);
+        gateUp = raise;
+        gateWritten = true;
     }
 
     private void runWindmill() {
-        if (gamepad1.b) {
-            windmillPower = -WINDMILL_SPEED;
-        } else if (windmillOn) {
-            windmillPower = WINDMILL_SPEED;
-        } else {
-            windmillPower = 0;
-        }
-
+        windmillPower = Math.signum(intakePower) * WINDMILL_SPEED;
         if (Math.abs(windmillPower - lastWindmillPower) < WRITE_EPSILON) return;
         windmill.setPower(windmillPower);
         lastWindmillPower = windmillPower;
