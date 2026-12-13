@@ -16,7 +16,7 @@ import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 
-@TeleOp(name = "FoidsGottaGoAndVarunToo", group = "StarterBot")
+@TeleOp(name = "FoidsGottaGo", group = "StarterBot")
 public class biobuzzprogram extends OpMode {
 
     public static final String[] PRESET_NAMES = {"CLOSE", "MID", "FAR", "MAX"};
@@ -91,7 +91,8 @@ public class biobuzzprogram extends OpMode {
     private boolean prevA;
     private boolean prevX;
     private boolean prevRightBumper;
-    private boolean prevLeftStick;
+    private boolean prevLeftBumper;
+    private boolean prevB;
 
     @Override
     public void init() {
@@ -121,13 +122,14 @@ public class biobuzzprogram extends OpMode {
         gate.setPwmRange(new PwmControl.PwmRange(500, 2500));
         setGate(false);
 
+        launcher.setDirection(DcMotorSimple.Direction.REVERSE);
         launcher.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         applyLauncherTuning();
 
         telemetry.addData("Status", "Initialized");
         telemetry.addLine("RT = intake in   LT = intake out");
-        telemetry.addLine("LB = gate down (feed)   B = gate up (block)");
-        telemetry.addLine("L3 = windmill on / off   hold BACK = windmill reverse");
+        telemetry.addLine("B = gate up / down");
+        telemetry.addLine("LB = windmill on / off   hold BACK = windmill reverse");
         telemetry.addLine("RB = shooter on / off");
         telemetry.addLine("Dpad down / left / up / right = CLOSE / MID / FAR / MAX");
         telemetry.addLine("Y / A = raise / lower current shot speed");
@@ -194,7 +196,8 @@ public class biobuzzprogram extends OpMode {
         boolean a = gamepad1.a;
         boolean x = gamepad1.x;
         boolean rightBumper = gamepad1.right_bumper;
-        boolean leftStick = gamepad1.left_stick_button;
+        boolean leftBumper = gamepad1.left_bumper;
+        boolean b = gamepad1.b;
 
         if (down && !prevDpadDown) selectPreset(0);
         if (left && !prevDpadLeft) selectPreset(1);
@@ -203,17 +206,12 @@ public class biobuzzprogram extends OpMode {
         if (y && !prevY) trimPreset(TRIM_STEP);
         if (a && !prevA) trimPreset(-TRIM_STEP);
         if (x && !prevX) slowDrive = !slowDrive;
-        if (leftStick && !prevLeftStick) windmillOn = !windmillOn;
+        if (leftBumper && !prevLeftBumper) windmillOn = !windmillOn;
+        if (b && !prevB) setGate(!gateUp);
 
         if (rightBumper && !prevRightBumper) {
             shooterOn = !shooterOn;
             if (shooterOn) applyLauncherTuning();
-        }
-
-        if (gamepad1.left_bumper) {
-            setGate(true);
-        } else if (gamepad1.b) {
-            setGate(false);
         }
 
         prevDpadUp = up;
@@ -224,7 +222,8 @@ public class biobuzzprogram extends OpMode {
         prevA = a;
         prevX = x;
         prevRightBumper = rightBumper;
-        prevLeftStick = leftStick;
+        prevLeftBumper = leftBumper;
+        prevB = b;
     }
 
     private void setGate(boolean raise) {
